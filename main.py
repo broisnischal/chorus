@@ -6,6 +6,8 @@ import argparse
 import tensorflow as tf
 from tensorflow_hub import KerasLayer
 import matplotlib.pyplot as plt
+from scipy import signal
+
 # from spleeter.separator import Separator
 # intro, verses, drops, instrumental sections
  
@@ -67,7 +69,7 @@ def detect_chorus(audio_path, duration=None):
         print("Method 2: Using spectral features and segmentation...")
         # Step 1: Calculate features
         # hop_length =  512
-        hop_length =  1024
+        hop_length =  512
         
         # Harmonic content
         chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop_length)
@@ -176,7 +178,7 @@ def detect_chorus(audio_path, duration=None):
         
         # Simply look for the loudest extended segment
         # hop_length = 512
-        hop_length = 1024
+        hop_length = 512
         rmse = librosa.feature.rms(y=y, hop_length=hop_length)[0]
         
         # Smooth the energy curve
@@ -477,7 +479,287 @@ def detect_impactful_moment(y, sr):
     
     return impact_time
  
- 
+
+
+
+def extract_best_vocals_and_highlights(input_file, output_dir="outputs", segment_duration=10, 
+                                      vocal_threshold=0.6, energy_percentile=85, 
+                                      plot_analysis=True):
+    """
+    Extract the best vocal segments and main highlights from an audio file.
+    
+    Parameters:
+    - input_file: Path to input audio file
+    - output_dir: Directory to save extracted segments
+    - segment_duration: Duration of segments to extract (in seconds)
+    - vocal_threshold: Threshold for vocal presence score (0-1)
+    - energy_percentile: Percentile for energy threshold (0-100)
+    - plot_analysis: Whether to generate analysis plots
+    
+    Returns:
+    - Dictionary containing paths to extracted segments and analysis data
+    """
+    print(f"Processing file: {input_file}")
+    
+    # Create output directory if it doesn't exist
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Load audio file
+    y, sr = librosa.load(input_file, sr=None)
+    print(f"Audio loaded: {len(y)/sr:.2f} seconds at {sr}Hz")
+    
+    # Get file name without extension for output files
+    base_name = os.path.splitext(os.path.basename(input_file))[0]
+    
+    # Extract features
+    # 1. Compute spectrogram
+    S = np.abs(librosa.stft(y))
+    
+    # 2. Compute mel-spectrogram
+    mel_spec = librosa.feature.melspectrogram(S=S, sr=sr)
+    
+    # 3. Extract harmonic and percussive components
+    y_harmonic, y_percussive = librosa.effects.hpss(y)
+    
+    # 4. Compute RMS energy
+    hop_length = 512
+    frame_length = 2048
+    rms = librosa.feature.rms(y=y, frame_length=frame_length, hop_length=hop_length)[0]
+    
+    # 5. Compute spectral contrast for vocal detection
+    contrast = librosa.feature.spectral_contrast(S=S, sr=sr)
+    
+    # 6. Compute chroma features
+    chroma = librosa.feature.chroma_stft(S=S, sr=sr)
+    
+    # 7. Onsets for rhythmic analysis
+    onset_env = librosa.onset.onset_strength(y=y, sr=sr)
+    
+    # Calculate vocal presence score
+    # Higher mid-frequency energy and spectral contrast often indicate vocals
+    vocal_band_energy = np.mean(mel_spec[15:35, :], axis=0)  # Mid-frequency bands where vocals typically reside
+    if np.max(vocal_band_energy) > 0:  # Prevent division by zero
+        vocal_band_energy = vocal_band_energy / np.max(vocal_band_energy)
+    else:
+        vocal_band_energy = np.zeros_like(vocal_band_energy)
+    
+    # Higher contrast in these bands also suggests vocals
+    vocal_contrast = np.mean(contrast[1:4, :], axis=0)
+    if np.max(vocal_contrast) > 0:  # Prevent division by zero
+        vocal_contrast = vocal_contrast / np.max(vocal_contrast)
+    else:
+        vocal_contrast = np.zeros_like(vocal_contrast)
+    
+    # Combine into overall vocal score
+    vocal_score = 0.6 * vocal_band_energy + 0.4 * vocal_contrast
+    
+    # Smooth the vocal score with median filtering
+    vocal_score_smooth = signal.medfilt(vocal_score, kernel_size=11)
+    
+    # Calculate energy percentile threshold
+    energy_threshold = np.percentile(rms, energy_percentile)
+    
+    # Convert frame indices to time
+    frames_to_time = librosa.frames_to_time(np.arange(len(rms)), sr=sr, hop_length=hop_length)
+    
+    # Find segments with high vocal presence and energy
+    segment_frames = int(segment_duration * sr / hop_length)
+    best_segments = []
+    
+    for i in range(0, len(vocal_score_smooth) - segment_frames, segment_frames // 4):  # 75% overlap
+        segment_vocal_score = np.mean(vocal_score_smooth[i:i+segment_frames])
+        segment_energy = np.mean(rms[i:i+segment_frames])
+        
+        if segment_vocal_score > vocal_threshold and segment_energy > energy_threshold * 0.8:
+            segment_start_time = frames_to_time[i]
+            segment_quality = segment_vocal_score * 0.7 + (segment_energy / np.max(rms)) * 0.3
+            best_segments.append({
+                'start_frame': i,
+                'end_frame': i + segment_frames,
+                'start_time': segment_start_time,
+                'end_time': segment_start_time + segment_duration,
+                'quality': segment_quality,
+                'type': 'vocal'
+            })
+    
+    # If no segments found with the threshold, adaptively lower the threshold
+    if len(best_segments) == 0:
+        print("No segments found with initial threshold. Trying adaptive threshold...")
+        # Calculate the 75th percentile of vocal scores as new threshold
+        adaptive_threshold = np.percentile(vocal_score_smooth, 75) * 0.9
+        print(f"New adaptive threshold: {adaptive_threshold:.3f}")
+        
+        for i in range(0, len(vocal_score_smooth) - segment_frames, segment_frames // 4):
+            segment_vocal_score = np.mean(vocal_score_smooth[i:i+segment_frames])
+            segment_energy = np.mean(rms[i:i+segment_frames])
+            
+            if segment_vocal_score > adaptive_threshold and segment_energy > energy_threshold * 0.7:
+                segment_start_time = frames_to_time[i]
+                segment_quality = segment_vocal_score * 0.7 + (segment_energy / np.max(rms)) * 0.3
+                best_segments.append({
+                    'start_frame': i,
+                    'end_frame': i + segment_frames,
+                    'start_time': segment_start_time,
+                    'end_time': segment_start_time + segment_duration,
+                    'quality': segment_quality,
+                    'type': 'vocal'
+                })
+    
+    # If still no segments found, just take the highest scoring segments
+    if len(best_segments) == 0:
+        print("Still no segments found. Selecting best available segments...")
+        # Create segments with overlapping windows
+        all_segments = []
+        for i in range(0, len(vocal_score_smooth) - segment_frames, segment_frames // 4):
+            segment_vocal_score = np.mean(vocal_score_smooth[i:i+segment_frames])
+            segment_energy = np.mean(rms[i:i+segment_frames])
+            segment_start_time = frames_to_time[i]
+            segment_quality = segment_vocal_score * 0.7 + (segment_energy / np.max(rms)) * 0.3
+            all_segments.append({
+                'start_frame': i,
+                'end_frame': i + segment_frames,
+                'start_time': segment_start_time,
+                'end_time': segment_start_time + segment_duration,
+                'quality': segment_quality,
+                'type': 'vocal'
+            })
+        
+        # Sort by quality and take top 3
+        all_segments.sort(key=lambda x: x['quality'], reverse=True)
+        best_segments = all_segments[:3]
+    # Find main highlight (climax) segments based on energy and structure
+    # Look for sections with high energy that also have significant change in spectral content
+    spectral_flux = librosa.onset.onset_strength(S=S, sr=sr)
+    flux_smoothed = signal.medfilt(spectral_flux, kernel_size=11)
+    
+    highlight_segments = []
+    for i in range(0, len(flux_smoothed) - segment_frames, segment_frames // 4):
+        segment_flux = np.mean(flux_smoothed[i:i+segment_frames])
+        segment_energy = np.mean(rms[i:i+segment_frames])
+        
+        # Calculate dynamic range within segment
+        if len(rms[i:i+segment_frames]) > 0:
+            dynamic_range = np.max(rms[i:i+segment_frames]) / (np.mean(rms[i:i+segment_frames]) + 1e-5)
+        else:
+            dynamic_range = 0
+            
+        highlight_score = (segment_energy / np.max(rms)) * 0.5 + segment_flux * 0.3 + (dynamic_range / 10) * 0.2
+        
+        if segment_energy > energy_threshold:
+            segment_start_time = frames_to_time[i]
+            highlight_segments.append({
+                'start_frame': i,
+                'end_frame': i + segment_frames,
+                'start_time': segment_start_time,
+                'end_time': segment_start_time + segment_duration,
+                'quality': highlight_score,
+                'type': 'highlight'
+            })
+    
+    # Sort segments by quality score
+    best_segments.sort(key=lambda x: x['quality'], reverse=True)
+    highlight_segments.sort(key=lambda x: x['quality'], reverse=True)
+    
+    # Extract top segments
+    extracted_files = {'vocals': [], 'highlights': []}
+    
+    # Extract top 3 vocal segments or fewer if less available
+    for i, segment in enumerate(best_segments[:3]):
+        if i >= len(best_segments):
+            break
+            
+        start_sample = int(segment['start_time'] * sr)
+        end_sample = min(int(segment['end_time'] * sr), len(y))
+        
+        segment_audio = y[start_sample:end_sample]
+        output_path = os.path.join(output_dir, f"{base_name}_vocal_{i+1}.wav")
+        sf.write(output_path, segment_audio, sr)
+        
+        extracted_files['vocals'].append({
+            'path': output_path,
+            'start_time': segment['start_time'],
+            'end_time': segment['end_time'],
+            'quality_score': segment['quality']
+        })
+        
+        print(f"Extracted vocal segment {i+1}: {segment['start_time']:.2f}s to {segment['end_time']:.2f}s (score: {segment['quality']:.3f})")
+        print(f"Saved to: {output_path}")
+    
+    # Extract top 2 highlight segments
+    for i, segment in enumerate(highlight_segments[:2]):
+        if i >= len(highlight_segments):
+            break
+            
+        start_sample = int(segment['start_time'] * sr)
+        end_sample = min(int(segment['end_time'] * sr), len(y))
+        
+        segment_audio = y[start_sample:end_sample]
+        output_path = os.path.join(output_dir, f"{base_name}_highlight_{i+1}.wav")
+        sf.write(output_path, segment_audio, sr)
+        
+        extracted_files['highlights'].append({
+            'path': output_path,
+            'start_time': segment['start_time'],
+            'end_time': segment['end_time'],
+            'quality_score': segment['quality']
+        })
+        
+        print(f"Extracted highlight segment {i+1}: {segment['start_time']:.2f}s to {segment['end_time']:.2f}s (score: {segment['quality']:.3f})")
+        print(f"Saved to: {output_path}")
+    
+    # Generate visualization if requested
+    if plot_analysis:
+        plt.figure(figsize=(15, 10))
+        
+        # Plot waveform
+        plt.subplot(4, 1, 1)
+        librosa.display.waveshow(y, sr=sr, alpha=0.6)
+        plt.title('Waveform')
+        plt.xlabel('')
+        
+        # Mark extracted segments on waveform
+        for segment in best_segments[:3]:
+            if segment['type'] == 'vocal':
+                plt.axvspan(segment['start_time'], segment['end_time'], color='green', alpha=0.3)
+                
+        for segment in highlight_segments[:2]:
+            plt.axvspan(segment['start_time'], segment['end_time'], color='red', alpha=0.2)
+            
+        # Plot spectrogram
+        plt.subplot(4, 1, 2)
+        librosa.display.specshow(librosa.amplitude_to_db(S, ref=np.max), 
+                                y_axis='log', x_axis='time', sr=sr)
+        plt.title('Spectrogram')
+        plt.xlabel('')
+        
+        # Plot vocal score
+        plt.subplot(4, 1, 3)
+        plt.plot(frames_to_time, vocal_score_smooth, label='Vocal Score', color='blue')
+        plt.axhline(y=vocal_threshold, color='r', linestyle='--', label=f'Threshold ({vocal_threshold})')
+        plt.title('Vocal Presence Score')
+        plt.xlabel('')
+        plt.legend()
+        
+        # Plot energy and flux
+        plt.subplot(4, 1, 4)
+        plt.plot(frames_to_time, rms / np.max(rms), label='Energy', color='orange')
+        plt.plot(frames_to_time[:len(flux_smoothed)], flux_smoothed / np.max(flux_smoothed), 
+                label='Spectral Flux', color='purple', alpha=0.7)
+        plt.axhline(y=energy_threshold / np.max(rms), color='r', linestyle='--', 
+                   label=f'Energy Threshold (p{energy_percentile})')
+        plt.title('Energy and Spectral Flux')
+        plt.legend()
+        
+        plt.tight_layout()
+        analysis_plot_path = os.path.join(output_dir, f"{base_name}_analysis.png")
+        plt.savefig(analysis_plot_path)
+        plt.close()
+        
+        print(f"Analysis plot saved to: {analysis_plot_path}")
+        extracted_files['analysis_plot'] = analysis_plot_path
+    
+    return extracted_files
+
 # def plot_waveform(y, sr, sections):
 #     plt.figure(figsize=(15, 5))
 #     librosa.display.waveshow(y, sr=sr, alpha=0.5)
@@ -540,6 +822,7 @@ def detect_impactful_moment(y, sr):
 #     end_time = start_time + duration
 #     return start_time, end_time
  
+
 def main():
     # Set up command line arguments
     parser = argparse.ArgumentParser(description='Extract chorus from audio file.')
@@ -549,9 +832,13 @@ def main():
                         help='Output audio file path. If not specified, uses input_chorus.ext')
     parser.add_argument('--duration', '-d', type=float, default=None,
                         help='Desired duration of chorus in seconds')
-    parser.add_argument('--analysis', '-a', choices=['sections', 'highlights', 'impact', 'vocal', 'vibe', 'all'],
+    parser.add_argument('--analysis', '-a', choices=['sections', 'highlights', 'impact', 'vocal', 'vibe', 'all', 'best_vocals'],
                         default='all', help='Type of analysis to perform')
     parser.add_argument('--model', '-m', choices=['vggish', 'vibe'], default='vibe', help='Model to use for analysis')
+    parser.add_argument('--output_dir', default="outputs", help="Directory to save extracted segments")
+    parser.add_argument('--vocal_threshold', type=float, default=0.65, help="Threshold for vocal presence (0-1)")
+    parser.add_argument('--energy_percentile', type=float, default=90, help="Percentile for energy threshold (0-100)")
+    parser.add_argument('--no_plot', action="store_false", dest="plot_analysis", help="Disable analysis plots")
                         
     args = parser.parse_args()
     
@@ -604,28 +891,69 @@ def main():
         except Exception as e:
             print(f"Vibe detection failed: {e}")
     
-    # Detect chorus with optional duration
-    chorus_start, chorus_end, y, sr = detect_chorus(audio_path, args.duration)
+    # Add new analysis type for best vocals and highlights extraction
+    if args.analysis in ['best_vocals', 'all']:
+        try:
+            segment_duration = args.duration or 10.0
+            result = extract_best_vocals_and_highlights(
+                audio_path,
+                output_dir=args.output_dir,
+                segment_duration=segment_duration,
+                vocal_threshold=args.vocal_threshold,
+                energy_percentile=args.energy_percentile,
+                plot_analysis=args.plot_analysis
+            )
+            
+            print("\nVocal and highlight extraction complete!")
+            
+            # Check if we got any vocal segments
+            if result['vocals']:
+                print(f"Vocal segments extracted: {len(result['vocals'])}")
+                for i, vocal in enumerate(result['vocals']):
+                    print(f"  Vocal {i+1}: {vocal['start_time']:.2f}s to {vocal['end_time']:.2f}s (score: {vocal['quality_score']:.3f})")
+                    print(f"    File: {vocal['path']}")
+            else:
+                print("No vocal segments found. Try adjusting the vocal_threshold parameter.")
+                
+            # Check if we got any highlight segments
+            if result['highlights']:
+                print(f"Highlight segments extracted: {len(result['highlights'])}")
+                for i, highlight in enumerate(result['highlights']):
+                    print(f"  Highlight {i+1}: {highlight['start_time']:.2f}s to {highlight['end_time']:.2f}s (score: {highlight['quality_score']:.3f})")
+                    print(f"    File: {highlight['path']}")
+            else:
+                print("No highlight segments found. Try adjusting the energy_percentile parameter.")
+            
+            # If we have vocal segments and in best_vocals mode, copy the best one to main output
+            if result['vocals'] and args.analysis == 'best_vocals':
+                best_vocal = result['vocals'][0]
+                best_vocal_path = best_vocal['path']
+                print(f"\nBest vocal segment: {best_vocal['start_time']:.2f}s to {best_vocal['end_time']:.2f}s")
+                print(f"Copying best vocal segment to: {output_path}")
+                # Copy the best vocal segment to the main output path
+                import shutil
+                shutil.copy2(best_vocal_path, output_path)
+                print(f"Best vocal segment saved to: {output_path}")
+                
+        except Exception as e:
+            print(f"Best vocals extraction failed: {str(e)}")
+            import traceback
+            traceback.print_exc()
     
-    # Extract chorus segment
-    chorus_segment = extract_segment(y, sr, chorus_start, chorus_end)
+    # Detect chorus with optional duration if not in best_vocals mode
+    if args.analysis != 'best_vocals':
+        chorus_start, chorus_end, y, sr = detect_chorus(audio_path, args.duration)
+        
+        # Extract chorus segment
+        chorus_segment = extract_segment(y, sr, chorus_start, chorus_end)
+        
+        # Save chorus segment
+        save_audio_segment(chorus_segment, sr, output_path)
+        
+        print(f"Successfully extracted chorus from {chorus_start:.2f}s to {chorus_end:.2f}s")
+        print(f"Duration: {chorus_end - chorus_start:.2f}s")
+        print(f"Chorus saved to {output_path}")
  
-    # if args.mode == "sections":
-    #     sections = detect_sections(args.input)
-    #     plot_waveform(y, sr, sections)
-    # elif args.mode == "impact":
-    #     moment = detect_impactful_moment(y, sr)
-    #     print(f"Most impactful moment at {moment:.2f}s")
-    # elif args.mode == "vibe":
-    #     print(f"Song vibe: {detect_vibe(y, sr)}")
-    
-    # Save chorus segment
-    save_audio_segment(chorus_segment, sr, output_path)
-    
-    print(f"Successfully extracted chorus from {chorus_start:.2f}s to {chorus_end:.2f}s")
-    print(f"Duration: {chorus_end - chorus_start:.2f}s")
-    print(f"Chorus saved to {output_path}")
- 
- 
+
 if __name__ == "__main__":
     main()

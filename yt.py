@@ -25,7 +25,7 @@ def download_youtube_video(url, output_path):
 
 
 if __name__ == "__main__":
-    url = "https://www.youtube.com/watch?v=wRlvpND-n-w"
+    url = "https://www.youtube.com/watch?v=PycY_BqbWaw"
     output_path = "output"
     download_youtube_audio(url, output_path)
 

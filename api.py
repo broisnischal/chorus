@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
-CORS(app)  # Enable CORS for all routes
+CORS(app, resources={r"/*": {"origins": "*"}})  # Enable CORS for all routes
 
 # def validate_youtube_url(url):
 #     """
@@ -70,7 +70,7 @@ def download_youtube_audio(url, max_retries=3, retry_delay=2):
                 audio_path = os.path.join(temp_dir, downloaded_files[0])
                 logger.debug(f"Successfully downloaded audio to: {audio_path}")
                 return audio_path
-                
+                 
             except Exception as e:
                 last_error = e
                 retries += 1
