@@ -7,6 +7,7 @@ import tensorflow as tf
 from tensorflow_hub import KerasLayer
 import matplotlib.pyplot as plt
 from scipy import signal
+import tensorflow_hub as hub
 
 # from spleeter.separator import Separator
 # intro, verses, drops, instrumental sections
@@ -821,7 +822,308 @@ def extract_best_vocals_and_highlights(input_file, output_dir="outputs", segment
 #     start_time = start_idx * 0.25
 #     end_time = start_time + duration
 #     return start_time, end_time
- 
+
+
+## feature update
+
+def separate_vocals(input_path, output_dir="outputs", model_name="yamnet"):
+    """
+    Separate vocals from instrumental in an audio file.
+    
+    Args:
+        input_path (str): Path to input audio file
+        output_dir (str): Directory to save output files
+        model_name (str): Name of the model to use for separation
+        
+    Returns:
+        dict: Paths to the generated output files
+    """
+    print(f"Processing: {input_path}")
+    
+    # Create output directory if it doesn't exist
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # Get filename for output files
+    filename = os.path.splitext(os.path.basename(input_path))[0]
+    
+    # Load audio file
+    y, sr = librosa.load(input_path, sr=None)
+    
+    # Run separation based on selected method
+    if model_name == "yamnet":
+        vocals, instrumental = separate_with_yamnet(y, sr)
+    else:
+        vocals, instrumental = separate_with_filter(y, sr)
+    
+    # Define output paths
+    vocals_path = os.path.join(output_dir, f"{filename}_vocals.wav")
+    instrumental_path = os.path.join(output_dir, f"{filename}_instrumental.wav")
+    
+    # Save output files
+    sf.write(vocals_path, vocals, sr)
+    sf.write(instrumental_path, instrumental, sr)
+    
+    print(f"Vocal track saved to: {vocals_path}")
+    print(f"Instrumental track saved to: {instrumental_path}")
+    
+    return {
+        "vocals": vocals_path,
+        "instrumental": instrumental_path
+    }
+
+# def separate_with_filter(y, sr):
+#     """
+#     Simple vocal separation using frequency filtering.
+#     This is a basic method that assumes vocals are primarily in mid-range frequencies.
+    
+#     Args:
+#         y (np.ndarray): Audio signal
+#         sr (int): Sample rate
+        
+#     Returns:
+#         tuple: (vocals, instrumental)
+#     """
+#     # Convert to mono if stereo
+#     if len(y.shape) > 1:
+#         y = np.mean(y, axis=1)
+    
+#     # Design bandpass filter for vocals (300Hz - 3400Hz)
+#     # These frequencies are common for human voice
+#     nyquist = sr / 2
+#     low = 300 / nyquist
+#     high = 3400 / nyquist
+#     b, a = signal.butter(4, [low, high], btype='band')
+    
+#     # Apply filter to get vocals
+#     vocals = signal.filtfilt(b, a, y)
+    
+#     # Get instrumental by subtracting vocals from original
+#     instrumental = y - vocals
+    
+#     return vocals, instrumental
+
+# def separate_with_yamnet(y, sr):
+#     """
+#     Vocal separation using YAMNet model for audio classification.
+#     This method uses spectral masking to separate vocals from instrumental.
+    
+#     Args:
+#         y (np.ndarray): Audio signal
+#         sr (int): Sample rate
+        
+#     Returns:
+#         tuple: (vocals, instrumental)
+#     """
+#     # Ensure mono
+#     if len(y.shape) > 1:
+#         y = np.mean(y, axis=1)
+    
+#     # Resample to 16kHz for YAMNet
+#     if sr != 16000:
+#         y = librosa.resample(y, orig_sr=sr, target_sr=16000)
+#         sr = 16000
+    
+#     # Load YAMNet model
+#     yamnet_model = hub.load('https://tfhub.dev/google/yamnet/1')
+    
+#     # Compute spectrogram using STFT
+#     S = librosa.stft(y)
+#     mag, phase = librosa.magphase(S)
+    
+#     # Process audio with YAMNet
+#     scores, embeddings, spectrogram = yamnet_model(y)
+    
+#     # Get vocal probability for each frame
+#     # YAMNet class 2 is "Speech", class 3 is "Human voice"
+#     # We'll use these as indicators of vocal presence
+#     speech_probs = scores[:, 2].numpy()
+#     voice_probs = scores[:, 3].numpy()
+    
+#     # Combine probabilities and upsample to match spectrogram size
+#     vocal_probs = np.maximum(speech_probs, voice_probs)
+    
+#     # Create time-frequency mask
+#     mask = np.zeros_like(mag)
+    
+#     # Extend vocal probabilities to match spectrogram frames
+#     ratio = mag.shape[1] / len(vocal_probs)
+#     extended_probs = np.repeat(vocal_probs, int(ratio))[:mag.shape[1]]
+    
+#     # Apply the mask (extended across frequency bins)
+#     for i in range(mag.shape[1]):
+#         mask[:, i] = extended_probs[i]
+    
+#     # Apply soft mask to get vocals and instrumental
+#     vocals_mag = mag * mask
+#     instrumental_mag = mag * (1 - mask)
+    
+#     # Reconstruct audio from magnitude and phase
+#     vocals_spec = vocals_mag * phase
+#     instrumental_spec = instrumental_mag * phase
+    
+#     vocals = librosa.istft(vocals_spec)
+#     instrumental = librosa.istft(instrumental_spec)
+    
+#     return vocals, instrumental
+
+
+def separate_with_filter(y, sr, improved=True):
+    """
+    Enhanced vocal separation using frequency filtering and harmonic-percussive separation.
+    
+    Args:
+        y (np.ndarray): Audio signal
+        sr (int): Sample rate
+        improved (bool): Whether to use improved filtering technique
+        
+    Returns: 
+        tuple: (vocals, instrumental)
+    """
+    # Convert to mono if stereo
+    if len(y.shape) > 1:
+        y = np.mean(y, axis=1)
+    
+    if improved:
+        # Improved method using harmonic-percussive separation first
+        y_harmonic, y_percussive = librosa.effects.hpss(y)
+        
+        # Design bandpass filter for vocals (80Hz - 4000Hz)
+        nyquist = sr / 2
+        low = 80 / nyquist
+        high = 4000 / nyquist
+        b, a = signal.butter(6, [low, high], btype='band')
+        
+        # Apply filter to harmonic component (where vocals mostly reside)
+        vocals_harmonic = signal.filtfilt(b, a, y_harmonic)
+        
+        # Get instrumental by subtracting vocals from original
+        instrumental = y - vocals_harmonic
+        
+        # Additional processing to clean up vocals
+        vocals = post_process_vocals(vocals_harmonic, sr)
+        
+        return vocals, instrumental
+    else:
+        # Original simple filter approach
+        nyquist = sr / 2
+        low = 300 / nyquist
+        high = 3400 / nyquist
+        b, a = signal.butter(4, [low, high], btype='band')
+        vocals = signal.filtfilt(b, a, y)
+        instrumental = y - vocals
+        return vocals, instrumental
+
+def separate_with_yamnet(y, sr, threshold=0.3):
+    """
+    Enhanced vocal separation using YAMNet with better spectral masking.
+    
+    Args:
+        y (np.ndarray): Audio signal
+        sr (int): Sample rate
+        threshold (float): Vocal probability threshold (0-1)
+        
+    Returns:
+        tuple: (vocals, instrumental)
+    """
+    # Ensure mono
+    if len(y.shape) > 1:
+        y = np.mean(y, axis=1)
+    
+    # Resample to 16kHz for YAMNet if needed
+    if sr != 16000:
+        y = librosa.resample(y, orig_sr=sr, target_sr=16000)
+        sr = 16000
+    
+    # Load YAMNet model
+    yamnet_model = hub.load('https://tfhub.dev/google/yamnet/1')
+    
+    # Compute mel spectrogram
+    S = librosa.feature.melspectrogram(y=y, sr=sr, n_mels=64, fmax=8000)
+    mag = librosa.amplitude_to_db(S, ref=np.max)
+    
+    # Process audio with YAMNet
+    scores, embeddings, spectrogram = yamnet_model(y)
+    
+    # Get combined vocal probability (Speech + Human voice)
+    vocal_probs = np.maximum(scores[:, 2].numpy(), scores[:, 3].numpy())
+    
+    # Create time-frequency mask
+    mask = np.zeros_like(mag)
+    
+    # Upsample vocal probabilities to match spectrogram frames
+    ratio = mag.shape[1] / len(vocal_probs)
+    extended_probs = np.repeat(vocal_probs, int(np.ceil(ratio))[:mag.shape[1]])
+    
+    # Apply threshold and create mask
+    vocal_mask = (extended_probs > threshold).astype(float)
+    
+    # Smooth the mask across time
+    vocal_mask = np.apply_along_axis(
+        lambda x: np.convolve(x, np.ones(5)/5, mode='same'),
+        axis=0,
+        arr=vocal_mask
+    )
+    
+    # Expand mask to all frequency bins
+    mask = np.tile(vocal_mask, (mag.shape[0], 1))
+    
+    # Apply the mask
+    vocals_mag = mag * mask
+    instrumental_mag = mag * (1 - mask)
+    
+    # Convert back to linear scale
+    vocals_mag = librosa.db_to_amplitude(vocals_mag)
+    instrumental_mag = librosa.db_to_amplitude(instrumental_mag)
+    
+    # Reconstruct audio using Griffin-Lim algorithm
+    vocals = librosa.feature.inverse.mel_to_audio(
+        vocals_mag, sr=sr, n_iter=32)
+    instrumental = librosa.feature.inverse.mel_to_audio(
+        instrumental_mag, sr=sr, n_iter=32)
+    
+    # Match lengths
+    min_len = min(len(y), len(vocals), len(instrumental))
+    vocals = vocals[:min_len]
+    instrumental = instrumental[:min_len]
+    
+    return vocals, instrumental
+
+
+def post_process_vocals(vocals, sr):
+    """Clean up separated vocals with additional processing"""
+    # Apply noise reduction
+    vocals = reduce_noise(vocals, sr)
+    
+    # Normalize volume
+    vocals = normalize_audio(vocals)
+    
+    return vocals
+
+def reduce_noise(y, sr, n_fft=2048, stationary=False):
+    """Basic noise reduction using spectral gating"""
+    # Compute STFT
+    D = librosa.stft(y, n_fft=n_fft)
+    mag, phase = librosa.magphase(D)
+    
+    # Estimate noise profile from first 100ms
+    noise_profile = mag[:, :int(0.1 * sr / (n_fft // 2 + 1))].mean(axis=1)
+    
+    # Apply spectral gating
+    mask = mag > (noise_profile[:, np.newaxis] * 1.5)
+    clean_mag = mag * mask
+    
+    # Reconstruct audio
+    clean_D = clean_mag * phase
+    y_clean = librosa.istft(clean_D)
+    
+    return y_clean
+
+def normalize_audio(y, target_dBFS=-20):
+    """Normalize audio to target dBFS level"""
+    rms = np.sqrt(np.mean(y**2))
+    scalar = 10**(target_dBFS / 20) / (rms + 1e-6)
+    y_normalized = y * scalar
+    return np.clip(y_normalized, -1, 1)
 
 def main():
     # Set up command line arguments
@@ -839,7 +1141,16 @@ def main():
     parser.add_argument('--vocal_threshold', type=float, default=0.65, help="Threshold for vocal presence (0-1)")
     parser.add_argument('--energy_percentile', type=float, default=90, help="Percentile for energy threshold (0-100)")
     parser.add_argument('--no_plot', action="store_false", dest="plot_analysis", help="Disable analysis plots")
-                        
+
+    parser.add_argument('--separate', '-s', choices=['yamnet', 'filter'], default='yamnet',
+                        help='Model to use for separation')
+    # Add the missing arguments
+    parser.add_argument('--separate_vocals', action='store_true',
+                        help='Perform vocal separation on the output')
+    parser.add_argument('--separation_model', type=str, default='filter',
+                        help='Model to use for vocal separation')
+
+
     args = parser.parse_args()
     
     # Input audio file
@@ -941,6 +1252,7 @@ def main():
             traceback.print_exc()
     
     # Detect chorus with optional duration if not in best_vocals mode
+    # uncomment later
     if args.analysis != 'best_vocals':
         chorus_start, chorus_end, y, sr = detect_chorus(audio_path, args.duration)
         
@@ -954,6 +1266,19 @@ def main():
         print(f"Duration: {chorus_end - chorus_start:.2f}s")
         print(f"Chorus saved to {output_path}")
  
+    # if args.separate_vocals:
+    #     # Make sure we have an output file to separate
+    #     if not os.path.exists(output_path):
+    #         print("No output file available for vocal separation")
+    #     else:
+    #         try:
+    #             separate_vocals(output_path, output_dir=args.output_dir, model_name=args.separation_model)
+    #             print("Vocal separation completed successfully")
+    #         except Exception as e:
+    #             print(f"Vocal separation failed: {str(e)}")
+
+    print("Analysis complete!")
+
 
 if __name__ == "__main__":
     main()

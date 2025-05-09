@@ -1,5 +1,5 @@
-import { index, type RouteConfig } from "@react-router/dev/routes";
+import { index, type RouteConfig, route } from "@react-router/dev/routes";
 
 export default [
-    index('route/index.tsx')
+  index("route/index.tsx"),
 ] satisfies RouteConfig;
