@@ -113,7 +113,7 @@ export default function Index() {
       <h1 className="text-2xl font-bold mb-8">AI Music Chorus Extractor</h1>
       <Form
         method="post"
-        className="flex gap-2 w-full max-w-2xl items-center justify-center"
+        className="flex flex-col gap-2 w-full max-w-2xl items-center justify-center"
       >
         <input
           className="border-2 border-gray-300 rounded-md p-2 flex-1"
@@ -146,7 +146,7 @@ export default function Index() {
 
       {actionData && !actionData.error && <ChorusPlayer data={actionData} />}
 
-      <div className="mt-8 p-6 bg-white rounded-lg shadow-md">
+      {/* <div className="mt-8 p-6 bg-white rounded-lg shadow-md">
         <h2 className="text-2xl font-bold text-gray-800 mb-4">
           Future Version Features
         </h2>
@@ -177,7 +177,7 @@ export default function Index() {
             Isolate other
           </li>
         </ul>
-      </div>
+      </div> */}
     </div>
   );
 }
