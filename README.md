@@ -1,0 +1,1 @@
+pip install librosa soundfile numpy tensorflow tensorflow-hub matplotlib

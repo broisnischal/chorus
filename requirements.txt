@@ -1,0 +1,11 @@
+numpy==1.24.3
+tensorflow-macos==2.13.0
+tensorflow-metal==1.1.0
+tensorflow-hub==0.16.1
+librosa==0.10.1
+soundfile==0.12.1
+matplotlib==3.7.2
+pytube==15.0.0
+flask==2.3.3
+spleeter-gpu==2.3.0
+ffmpeg-python==0.2.0 
