@@ -66,7 +66,8 @@ def detect_chorus(audio_path, duration=None):
     try:
         print("Method 2: Using spectral features and segmentation...")
         # Step 1: Calculate features
-        hop_length = 512
+        # hop_length =  512
+        hop_length =  1024
         
         # Harmonic content
         chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop_length)
@@ -174,7 +175,8 @@ def detect_chorus(audio_path, duration=None):
         print("Both methods failed. Using fallback method...")
         
         # Simply look for the loudest extended segment
-        hop_length = 512
+        # hop_length = 512
+        hop_length = 1024
         rmse = librosa.feature.rms(y=y, hop_length=hop_length)[0]
         
         # Smooth the energy curve

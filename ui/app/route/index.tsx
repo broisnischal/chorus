@@ -1,133 +1,76 @@
 import { Form, useActionData, useNavigation } from "react-router";
 import { useState } from "react";
 
-async function downloadSegment(youtubeUrl: string, segmentType: string) {
+async function downloadChorus(youtubeUrl: string, duration: number) {
     try {
-        const response = await fetch("http://localhost:5000/download", {
+        const response = await fetch("http://localhost:8000/download", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
             },
             body: JSON.stringify({
                 youtube_url: youtubeUrl,
-                segment_type: segmentType
+                segment_type: 'chorus',
+                duration: duration
             }),
         });
 
         if (!response.ok) {
-            throw new Error("Failed to download segment");
+            throw new Error("Failed to download chorus");
         }
 
         const blob = await response.blob();
         return URL.createObjectURL(blob);
     } catch (error) {
-        console.error("Error downloading segment:", error);
+        console.error("Error downloading chorus:", error);
         throw error;
     }
 }
 
-function AnalysisResults({ data }: { data: any }) {
-    const [audioUrls, setAudioUrls] = useState<Record<string, string>>({});
-    const [loading, setLoading] = useState<Record<string, boolean>>({});
+function ChorusPlayer({ data }: { data: any }) {
+    const [audioUrl, setAudioUrl] = useState<string | null>(null);
+    const [loading, setLoading] = useState(false);
 
-    const handleDownload = async (segmentType: string) => {
+    const handleDownload = async () => {
         try {
-            setLoading(prev => ({ ...prev, [segmentType]: true }));
-            const url = await downloadSegment(data.youtube_url, segmentType);
-            setAudioUrls(prev => ({ ...prev, [segmentType]: url }));
+            setLoading(true);
+            const url = await downloadChorus(data.youtube_url, data.duration);
+            setAudioUrl(url);
         } catch (error) {
-            console.error(`Error downloading ${segmentType}:`, error);
+            console.error("Error downloading chorus:", error);
         } finally {
-            setLoading(prev => ({ ...prev, [segmentType]: false }));
+            setLoading(false);
         }
     };
 
-    if (!data?.analysis) return null;
-
-    const { analysis } = data;
     return (
         <div className="mt-8 p-4 bg-white rounded-lg shadow-md max-w-2xl w-full">
-            <h2 className="text-xl font-semibold mb-4">Analysis Results</h2>
-
-            {analysis.chorus && (
-                <div className="mb-6 p-4 border rounded-lg">
-                    <h3 className="font-medium mb-2">Chorus</h3>
-                    <p>Start: {analysis.chorus.start.toFixed(2)}s</p>
-                    <p>End: {analysis.chorus.end.toFixed(2)}s</p>
-                    <div className="mt-2">
-                        {audioUrls.chorus ? (
-                            <div className="space-y-2">
-                                <audio controls className="w-full">
-                                    <source src={audioUrls.chorus} type="audio/mpeg" />
-                                    Your browser does not support the audio element.
-                                </audio>
-                                <a
-                                    href={audioUrls.chorus}
-                                    download="chorus.mp3"
-                                    className="inline-block bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600"
-                                >
-                                    Download Chorus
-                                </a>
-                            </div>
-                        ) : (
-                            <button
-                                onClick={() => handleDownload('chorus')}
-                                disabled={loading.chorus}
-                                className="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600 disabled:opacity-50"
-                            >
-                                {loading.chorus ? "Loading..." : "Load Chorus"}
-                            </button>
-                        )}
+            <h2 className="text-xl font-semibold mb-4">Chorus</h2>
+            <div className="mt-2">
+                {audioUrl ? (
+                    <div className="space-y-2">
+                        <audio controls className="w-full">
+                            <source src={audioUrl} type="audio/mpeg" />
+                            Your browser does not support the audio element.
+                        </audio>
+                        <a
+                            href={audioUrl}
+                            download="chorus.mp3"
+                            className="inline-block bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600"
+                        >
+                            Download Chorus
+                        </a>
                     </div>
-                </div>
-            )}
-
-            {analysis.best_vocal && (
-                <div className="mb-6 p-4 border rounded-lg">
-                    <h3 className="font-medium mb-2">Best Vocal Segment</h3>
-                    <p>Start: {analysis.best_vocal.start.toFixed(2)}s</p>
-                    <p>End: {analysis.best_vocal.end.toFixed(2)}s</p>
-                    <div className="mt-2">
-                        {audioUrls.vocal ? (
-                            <div className="space-y-2">
-                                <audio controls className="w-full">
-                                    <source src={audioUrls.vocal} type="audio/mpeg" />
-                                    Your browser does not support the audio element.
-                                </audio>
-                                <a
-                                    href={audioUrls.vocal}
-                                    download="vocal.mp3"
-                                    className="inline-block bg-green-500 text-white px-4 py-2 rounded-md hover:bg-green-600"
-                                >
-                                    Download Vocal
-                                </a>
-                            </div>
-                        ) : (
-                            <button
-                                onClick={() => handleDownload('vocal')}
-                                disabled={loading.vocal}
-                                className="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600 disabled:opacity-50"
-                            >
-                                {loading.vocal ? "Loading..." : "Load Vocal"}
-                            </button>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {analysis.mood && (
-                <div className="mb-4">
-                    <h3 className="font-medium">Mood</h3>
-                    <p>{analysis.mood}</p>
-                </div>
-            )}
-
-            {analysis.impactful_moment && (
-                <div className="mb-4">
-                    <h3 className="font-medium">Most Impactful Moment</h3>
-                    <p>{analysis.impactful_moment.toFixed(2)}s</p>
-                </div>
-            )}
+                ) : (
+                    <button
+                        onClick={handleDownload}
+                        disabled={loading}
+                        className="bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600 disabled:opacity-50"
+                    >
+                        {loading ? "Hang on AI working on it..." : "Load Chorus"}
+                    </button>
+                )}
+            </div>
         </div>
     );
 }
@@ -135,6 +78,7 @@ function AnalysisResults({ data }: { data: any }) {
 export async function action({ request }: { request: Request }) {
     const formData = await request.formData();
     const url = formData.get("url");
+    const duration = formData.get("duration");
 
     if (!url) {
         return new Response(JSON.stringify({ error: "URL is required" }), {
@@ -143,46 +87,19 @@ export async function action({ request }: { request: Request }) {
         });
     }
 
-    try {
-        const response = await fetch("http://localhost:5000/analyze", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-                youtube_url: url,
-                category: "all"
-            }),
-        });
-
-        if (!response.ok) {
-            const error = await response.json();
-            return new Response(JSON.stringify({ error: error.message || "Failed to analyze video" }), {
-                status: response.status,
-                headers: { "Content-Type": "application/json" }
-            });
-        }
-
-        const data = await response.json();
-        return new Response(JSON.stringify(data), {
-            headers: { "Content-Type": "application/json" }
-        });
-    } catch (error) {
-        return new Response(JSON.stringify({ error: "Failed to connect to server" }), {
-            status: 500,
-            headers: { "Content-Type": "application/json" }
-        });
-    }
+    return new Response(JSON.stringify({ youtube_url: url, duration: duration }), {
+        headers: { "Content-Type": "application/json" }
+    });
 }
 
 export default function Index() {
     const actionData = useActionData();
     const navigation = useNavigation();
-    const isAnalyzing = navigation.state === "submitting";
+    const isSubmitting = navigation.state === "submitting";
 
     return (
         <div className="flex flex-col items-center justify-center min-h-screen p-4">
-            <h1 className="text-2xl font-bold mb-8">Youtube Chorus Extractor</h1>
+            <h1 className="text-2xl font-bold mb-8">AI Music Chorus Extractor</h1>
             <Form method="post" className="flex gap-2 w-full max-w-2xl items-center justify-center">
                 <input
                     className="border-2 border-gray-300 rounded-md p-2 flex-1"
@@ -191,12 +108,13 @@ export default function Index() {
                     name="url"
                     id="url"
                 />
+                <input className="border-2 border-gray-300 rounded-md p-2" type="number" defaultValue={20} name="duration" id="duration" />
                 <button
                     className="bg-blue-500 text-white rounded-md p-2 px-4 disabled:opacity-50"
                     type="submit"
-                    disabled={isAnalyzing}
+                    disabled={isSubmitting}
                 >
-                    {isAnalyzing ? "Analyzing..." : "Analyze"}
+                    {isSubmitting ? "Processing..." : "Get Chorus"}
                 </button>
             </Form>
 
@@ -207,8 +125,40 @@ export default function Index() {
             )}
 
             {actionData && !actionData.error && (
-                <AnalysisResults data={actionData} />
+                <ChorusPlayer data={actionData} />
             )}
+
+            <div className="mt-8 p-6 bg-white rounded-lg shadow-md">
+                <h2 className="text-2xl font-bold text-gray-800 mb-4">Future Version Features</h2>
+                <ul className="space-y-3">
+                    <li>Most watched port of the song</li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Chorus, Verse, Bridge, Drop, Breakdown, Outro
+                    </li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Isolate vocals
+                    </li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Isolate instrumental
+                    </li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Isolate drums
+                    </li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Isolate bass
+                    </li>
+                    <li className="flex items-center text-gray-700">
+                        <span className="w-2 h-2 bg-blue-500 rounded-full mr-3"></span>
+                        Isolate other
+                    </li>
+                </ul>
+            </div>
+
         </div>
     );
 }
