@@ -1,0 +1,8 @@
+{
+  "song1.wav": [
+    { "start": 30, "end": 60, "is_chorus": true },
+    { "start": 90, "end": 120, "is_chorus": false },
+    { "start": 150, "end": 180, "is_chorus": true }
+  ],
+  "song2.wav": [{ "start": 45, "end": 75, "is_chorus": true }]
+}
