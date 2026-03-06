@@ -35,7 +35,7 @@ llvmlite==0.44.0
 manim==0.19.0
 ManimPango==0.6.0
 mapbox_earcut==1.0.3
-Markdown==3.8
+Markdown==3.8.1
 markdown-it-py==3.0.0
 MarkupSafe==3.0.2
 matplotlib==3.10.3
