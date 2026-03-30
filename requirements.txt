@@ -60,7 +60,7 @@ pycparser==2.22
 pydub==0.25.1
 pyglet==2.1.6
 pyglm==2.8.2
-Pygments==2.19.1
+Pygments==2.20.0
 pyparsing==3.2.3
 python-dateutil==2.9.0.post0
 pytube==15.0.0
